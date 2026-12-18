@@ -161,7 +161,7 @@ def ffmpeg(*args):
     )
 
 
-def render_cycle(output, size):
+def render_cycle(output, size, codec):
     # Register to the tight end framing so stabilization never exposes a border.
     t = f"(on/{FPS})"
     zoom = f"(1+0.00425*{t}-0.00006*max({t}-5,0)+0.00205*max({t}-10.5,0))/1.062"
@@ -200,9 +200,16 @@ def render_cycle(output, size):
     ffmpeg(
         "-i", SOURCE, "-filter_complex", ";".join(filters),
         "-map", "[out]", "-an", "-frames:v", LOOP_FRAMES,
-        "-c:v", "libx264", "-preset", "slow", "-crf", "16", "-profile:v", "high",
-        "-g", 2 * FPS, "-maxrate", "40M", "-bufsize", "80M", output,
+        *codec, output,
     )
+
+
+# The 4K source is upscaled 720p, so HEVC at CRF 24 is visually identical to
+# high-bitrate H.264 at about a third of the size (~7.5 Mb/s, ~3.5 GB/hour).
+HEVC = ("-c:v", "libx265", "-preset", "slow", "-crf", "24", "-tag:v", "hvc1",
+        "-x265-params", f"log-level=error:keyint={2 * FPS}:vbv-maxrate=20000:vbv-bufsize=40000")
+H264 = ("-c:v", "libx264", "-preset", "slow", "-crf", "20", "-profile:v", "high",
+        "-g", 2 * FPS, "-maxrate", "30M", "-bufsize", "60M")
 
 
 def mux(video, music_track, steam_track, seconds, output):
@@ -222,9 +229,11 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--preview", action="store_true", help="Render two loops at 1080p.")
     modes.add_argument("--full", action="store_true", help="Render one hour at 3840x2160.")
+    parser.add_argument("--h264", action="store_true",
+                        help="Use H.264 instead of HEVC for older TVs (about 6.6 GB per hour).")
     args = parser.parse_args()
     if not shutil.which("ffmpeg"):
-        parser.exit(1, "FFmpeg with libx264 is required. On Ubuntu: sudo apt install ffmpeg\n")
+        parser.exit(1, "FFmpeg with libx265 and libx264 is required. On Ubuntu: sudo apt install ffmpeg\n")
     if not SOURCE.is_file():
         parser.exit(1, f"Source video not found: {SOURCE}\n")
 
@@ -239,7 +248,7 @@ def main():
             score = temp / "music.wav"
             train = temp / "steam.wav"
             print(f"Rendering one {LOOP_SECONDS:.2f}-second loop at {size}...", flush=True)
-            render_cycle(cycle, size)
+            render_cycle(cycle, size, H264 if args.h264 else HEVC)
             print("Synthesizing bells, sleigh jingles, and steam train sounds...", flush=True)
             music(score)
             steam(train)
